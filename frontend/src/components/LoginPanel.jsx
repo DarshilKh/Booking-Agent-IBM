@@ -2,11 +2,27 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertCircle, ArrowRight, KeyRound } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
-import { signupStaff, ApiError } from '../api';
+import { registerPatient, signupStaff, ApiError } from '../api';
+
+const COPY = {
+  signin: {
+    title: 'Sign in',
+    hint: 'Patients, doctors, nurses and admins all sign in here.',
+  },
+  register: {
+    title: 'Create a patient account',
+    hint: 'With an account you can book, reschedule, see your prescriptions and message your doctor.',
+  },
+  admin: {
+    title: 'Set up an admin account',
+    hint: 'First time here? Create an admin account using the admin key from the backend .env. Admins then add doctors and nurses from their dashboard.',
+  },
+};
 
 export default function LoginPanel() {
   const { login } = useAuth();
-  const [mode, setMode] = useState('signin'); // 'signin' | 'create'
+  const [mode, setMode] = useState('signin'); // 'signin' | 'register' | 'admin'
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [adminKey, setAdminKey] = useState('');
@@ -14,35 +30,39 @@ export default function LoginPanel() {
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSignIn = async (e) => {
-    e.preventDefault();
+  const switchMode = (next) => {
+    setMode(next);
     setError('');
-    setSubmitting(true);
-    try {
-      await login(email.trim(), password);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not sign in.');
-    } finally {
-      setSubmitting(false);
-    }
+    setNotice('');
   };
 
-  const handleCreate = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setNotice('');
     setSubmitting(true);
     try {
-      await signupStaff({ email: email.trim(), password, role: 'admin', adminKey });
-      setNotice('Account created — you can sign in now.');
-      setMode('signin');
-      setPassword('');
+      if (mode === 'signin') {
+        await login(email.trim(), password);
+      } else if (mode === 'register') {
+        await registerPatient({ email: email.trim(), password, name: name.trim() });
+        await login(email.trim(), password);
+      } else {
+        await signupStaff({ email: email.trim(), password, role: 'admin', adminKey });
+        setNotice('Admin account created — you can sign in now.');
+        setMode('signin');
+        setPassword('');
+        setAdminKey('');
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not create the account.');
+      setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const copy = COPY[mode];
+  const submitLabel = mode === 'signin' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Create admin account';
 
   return (
     <motion.div
@@ -54,15 +74,9 @@ export default function LoginPanel() {
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
         <KeyRound size={16} style={{ color: 'var(--accent-deep)' }} />
-        <h3 style={{ fontSize: 16, fontWeight: 700 }}>
-          Staff access
-        </h3>
+        <h3 style={{ fontSize: 16, fontWeight: 700 }}>{copy.title}</h3>
       </div>
-      <p className="field__hint" style={{ marginBottom: 18 }}>
-        {mode === 'signin'
-          ? 'Sign in to review and manage bookings.'
-          : 'First time here? Create the first admin account using the admin key from the backend .env.'}
-      </p>
+      <p className="field__hint" style={{ marginBottom: 18 }}>{copy.hint}</p>
 
       {notice && (
         <div className="banner" style={{ background: 'var(--success-wash)', color: 'var(--success)' }}>
@@ -76,71 +90,51 @@ export default function LoginPanel() {
         </div>
       )}
 
-      {mode === 'signin' ? (
-        <form onSubmit={handleSignIn}>
+      <form onSubmit={handleSubmit}>
+        {mode === 'register' && (
           <div className="field">
-            <label className="field__label" htmlFor="staff_email">Email</label>
+            <label className="field__label" htmlFor="auth_name">Full name</label>
             <input
-              id="staff_email"
-              type="email"
+              id="auth_name"
               className="input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              minLength={2}
               required
             />
           </div>
+        )}
+        <div className="field">
+          <label className="field__label" htmlFor="auth_email">Email</label>
+          <input
+            id="auth_email"
+            type="email"
+            className="input"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+        </div>
+        <div className="field">
+          <label className="field__label" htmlFor="auth_password">Password</label>
+          <input
+            id="auth_password"
+            type="password"
+            className="input"
+            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            minLength={mode === 'signin' ? undefined : 8}
+            required
+          />
+          {mode !== 'signin' && <p className="field__hint">At least 8 characters.</p>}
+        </div>
+        {mode === 'admin' && (
           <div className="field">
-            <label className="field__label" htmlFor="staff_password">Password</label>
+            <label className="field__label" htmlFor="auth_admin_key">Admin key</label>
             <input
-              id="staff_password"
-              type="password"
-              className="input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-          <button className="btn btn--accent" type="submit" disabled={submitting} style={{ marginTop: 6 }}>
-            {submitting ? <span className="spinner" /> : <>Sign in <ArrowRight size={15} /></>}
-          </button>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            style={{ marginTop: 10 }}
-            onClick={() => { setMode('create'); setError(''); }}
-          >
-            Create an admin account instead
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={handleCreate}>
-          <div className="field">
-            <label className="field__label" htmlFor="new_email">Email</label>
-            <input
-              id="new_email"
-              type="email"
-              className="input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label className="field__label" htmlFor="new_password">Password</label>
-            <input
-              id="new_password"
-              type="password"
-              className="input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              minLength={8}
-              required
-            />
-          </div>
-          <div className="field">
-            <label className="field__label" htmlFor="admin_key">Admin key</label>
-            <input
-              id="admin_key"
+              id="auth_admin_key"
               type="password"
               className="input"
               placeholder="from backend .env"
@@ -149,19 +143,27 @@ export default function LoginPanel() {
               required
             />
           </div>
-          <button className="btn btn--accent" type="submit" disabled={submitting} style={{ marginTop: 6 }}>
-            {submitting ? <span className="spinner" /> : <>Create account <ArrowRight size={15} /></>}
-          </button>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            style={{ marginTop: 10 }}
-            onClick={() => { setMode('signin'); setError(''); }}
-          >
+        )}
+
+        <button className="btn btn--accent" type="submit" disabled={submitting} style={{ marginTop: 6 }}>
+          {submitting ? <span className="spinner" /> : <>{submitLabel} <ArrowRight size={15} /></>}
+        </button>
+
+        {mode === 'signin' ? (
+          <>
+            <button type="button" className="btn btn--ghost" style={{ marginTop: 10 }} onClick={() => switchMode('register')}>
+              New patient? Create an account
+            </button>
+            <button type="button" className="link-btn" onClick={() => switchMode('admin')}>
+              Set up an admin account
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn--ghost" style={{ marginTop: 10 }} onClick={() => switchMode('signin')}>
             Back to sign in
           </button>
-        </form>
-      )}
+        )}
+      </form>
     </motion.div>
   );
 }

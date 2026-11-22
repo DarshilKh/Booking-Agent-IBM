@@ -2,9 +2,10 @@
 JWT authentication - kept intentionally simple:
 - passwords hashed with bcrypt (called directly, see note below)
 - one access token per login, no refresh tokens
-- one role check (admin) - easy to extend later if you add more roles
+- role checks via require_roles(...): admin, doctor, nurse, patient
 """
 
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -67,14 +68,7 @@ def decode_access_token(token: str) -> dict:
 # ---------------------------------------------------------------------------
 # Dependencies
 # ---------------------------------------------------------------------------
-async def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    session: AsyncSession = Depends(get_session),
-) -> User:
-    """Requires a valid JWT bearer token. Raises 401 if missing/invalid."""
-    if credentials is None:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
+async def _load_user(credentials: HTTPAuthorizationCredentials, session: AsyncSession) -> User:
     payload = decode_access_token(credentials.credentials)
     user_id = payload.get("sub")
 
@@ -85,28 +79,60 @@ async def get_current_user(
     return user
 
 
-def require_admin_jwt_or_key(
+async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    x_admin_key: Optional[str] = Header(default=None),
-):
-    """
-    Flexible admin check - passes if EITHER is true:
-      - a valid JWT for a user with role 'admin' is provided, OR
-      - the legacy X-Admin-Key header matches settings.ADMIN_KEY
-
-    This keeps your existing admin-key workflow working while adding
-    real login on top of it.
-    """
-    # Try the legacy static key first (fast path, no DB lookup needed)
-    if x_admin_key is not None and x_admin_key == settings.ADMIN_KEY:
-        return True
-
-    # Otherwise require a valid admin JWT
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """Requires a valid JWT bearer token. Raises 401 if missing/invalid."""
     if credentials is None:
-        raise HTTPException(status_code=401, detail="Invalid admin key or missing token")
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return await _load_user(credentials, session)
 
-    payload = decode_access_token(credentials.credentials)
-    if payload.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin role required")
 
-    return True
+async def get_optional_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    session: AsyncSession = Depends(get_session),
+) -> Optional[User]:
+    """No token -> anonymous (None). A token that is present but bad still
+    raises 401, so a stale session is reported instead of silently downgraded."""
+    if credentials is None:
+        return None
+    return await _load_user(credentials, session)
+
+
+def _admin_key_matches(x_admin_key: Optional[str]) -> bool:
+    return x_admin_key is not None and secrets.compare_digest(
+        x_admin_key.encode("utf-8"), settings.ADMIN_KEY.encode("utf-8")
+    )
+
+
+def require_roles(*roles: str):
+    """
+    Dependency factory: the caller must hold one of `roles`.
+
+    Admin routes also still accept the legacy X-Admin-Key header. In that case
+    the dependency returns None, which handlers must treat as "super admin"
+    (see `is_admin`). The role is re-read from the database on every call, not
+    trusted from the token, so a deleted or changed account loses access at once.
+    """
+
+    async def dependency(
+        credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+        x_admin_key: Optional[str] = Header(default=None),
+        session: AsyncSession = Depends(get_session),
+    ) -> Optional[User]:
+        if "admin" in roles and _admin_key_matches(x_admin_key):
+            return None
+        if credentials is None:
+            raise HTTPException(status_code=401, detail="Invalid admin key or missing token")
+        user = await _load_user(credentials, session)
+        if user.role not in roles:
+            raise HTTPException(status_code=403, detail="You don't have permission to do that")
+        return user
+
+    return dependency
+
+
+def is_admin(user: Optional[User]) -> bool:
+    """True for an admin login or the legacy admin key (which yields None)."""
+    return user is None or user.role == "admin"

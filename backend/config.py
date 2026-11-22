@@ -32,6 +32,19 @@ class Settings(BaseSettings):
     # than trusting the browser, since Meridian Clinic only operates in IST.
     CLINIC_TZ: str = "Asia/Kolkata"
 
+    # Appointment reminders: an accepted appointment starting within this many
+    # hours gets one reminder email (patient + doctor). The background job
+    # checks every REMINDER_INTERVAL_SECONDS.
+    REMINDER_HOURS_BEFORE: int = 24
+    REMINDER_INTERVAL_SECONDS: int = 300
+
+    # Insert a few sample doctors on first run so the booking flow has
+    # someone to book with. Set to false once you've added your real doctors.
+    SEED_SAMPLE_DATA: bool = True
+
+    # Shown to anyone whose message triggers the emergency/pregnancy override.
+    EMERGENCY_NUMBER_TEXT: str = "112 (or 108 for an ambulance in India)"
+
     # Email (Gmail example - use an "App Password", not your real password)
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587

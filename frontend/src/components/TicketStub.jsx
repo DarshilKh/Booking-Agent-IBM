@@ -36,6 +36,12 @@ export default function TicketStub({ booking }) {
               {time} – {endTime}
             </span>
           </div>
+          {booking.doctor_name && (
+            <div>
+              <span className="ticket__label">Doctor</span>
+              <span className="ticket__value ticket__value--small">{booking.doctor_name}</span>
+            </div>
+          )}
           <div>
             <span className="ticket__label">Contact</span>
             <span className="ticket__value ticket__value--small">{booking.customer_email}</span>

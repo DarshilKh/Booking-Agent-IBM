@@ -1,58 +1,76 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertCircle, ArrowRight } from 'lucide-react';
-import { createBooking, ApiError } from '../api';
-import { toLocalInputValue } from '../format';
-
-function defaultTimes() {
-  const start = new Date();
-  start.setMinutes(0, 0, 0);
-  start.setHours(start.getHours() + 2);
-  const end = new Date(start.getTime() + 30 * 60 * 1000);
-  return { start: toLocalInputValue(start), end: toLocalInputValue(end) };
-}
+import { createBooking, listDoctors, ApiError } from '../api';
+import { useAuth } from '../auth/AuthContext';
+import { formatDateTime } from '../format';
+import SlotPicker from './SlotPicker';
 
 export default function BookingForm({ onBooked }) {
-  const { start, end } = defaultTimes();
+  const { token, user } = useAuth();
+  const isPatient = user?.role === 'patient';
+
+  const [doctors, setDoctors] = useState([]);
+  const [doctorId, setDoctorId] = useState('');
+  const [slot, setSlot] = useState(null);
   const [form, setForm] = useState({
-    customer_name: '',
-    customer_email: '',
+    customer_name: isPatient ? user.name || '' : '',
+    customer_email: isPatient ? user.email : '',
     customer_phone: '',
     reason: '',
-    start_time: start,
-    end_time: end,
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    listDoctors()
+      .then(setDoctors)
+      .catch((err) => setError(err instanceof ApiError ? err.message : 'Could not load doctors.'));
+  }, []);
+
   const update = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  const chooseDoctor = (e) => {
+    setDoctorId(e.target.value);
+    setSlot(null);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-
-    if (new Date(form.end_time) <= new Date(form.start_time)) {
-      setError('End time needs to be after the start time.');
+    if (!doctorId) {
+      setError('Please choose a doctor.');
+      return;
+    }
+    if (!slot) {
+      setError('Please pick a time slot.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const booking = await createBooking({
-        customer_name: form.customer_name.trim(),
-        customer_email: form.customer_email.trim(),
-        customer_phone: form.customer_phone.trim() || undefined,
-        reason: form.reason.trim(),
-        start_time: new Date(form.start_time).toISOString(),
-        end_time: new Date(form.end_time).toISOString(),
-      });
+      const booking = await createBooking(
+        {
+          customer_name: form.customer_name.trim(),
+          customer_email: form.customer_email.trim(),
+          customer_phone: form.customer_phone.trim() || undefined,
+          reason: form.reason.trim(),
+          doctor_id: doctorId,
+          start_time: slot.start_time,
+          end_time: slot.end_time,
+        },
+        token
+      );
       onBooked(booking);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
+      setSlot(null);
     } finally {
       setSubmitting(false);
     }
   };
+
+  const selectedDoctor = doctors.find((d) => d.id === doctorId);
 
   return (
     <motion.form
@@ -68,6 +86,31 @@ export default function BookingForm({ onBooked }) {
           <span>{error}</span>
         </div>
       )}
+
+      <div className="field">
+        <label className="field__label" htmlFor="doctor">
+          Doctor
+        </label>
+        <select id="doctor" className="input" value={doctorId} onChange={chooseDoctor} required>
+          <option value="">Select a doctor…</option>
+          {doctors.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name} — {d.specialty}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field">
+        <span className="field__label">Date and time</span>
+        <SlotPicker doctorId={doctorId} value={slot} onChange={setSlot} />
+        {slot && (
+          <p className="field__hint" style={{ color: 'var(--success)', fontWeight: 600 }}>
+            Selected: {formatDateTime(slot.start_time).date} · {formatDateTime(slot.start_time).time}
+            {selectedDoctor ? ` with ${selectedDoctor.name}` : ''}
+          </p>
+        )}
+      </div>
 
       <div className="field">
         <label className="field__label" htmlFor="customer_name">
@@ -106,7 +149,7 @@ export default function BookingForm({ onBooked }) {
             id="customer_phone"
             type="tel"
             className="input"
-            placeholder="+1 555 123 4567"
+            placeholder="+91 98765 43210"
             value={form.customer_phone}
             onChange={update('customer_phone')}
           />
@@ -125,35 +168,6 @@ export default function BookingForm({ onBooked }) {
           onChange={update('reason')}
           required
         />
-      </div>
-
-      <div className="field field__row">
-        <div>
-          <label className="field__label" htmlFor="start_time">
-            Starts
-          </label>
-          <input
-            id="start_time"
-            type="datetime-local"
-            className="input"
-            value={form.start_time}
-            onChange={update('start_time')}
-            required
-          />
-        </div>
-        <div>
-          <label className="field__label" htmlFor="end_time">
-            Ends
-          </label>
-          <input
-            id="end_time"
-            type="datetime-local"
-            className="input"
-            value={form.end_time}
-            onChange={update('end_time')}
-            required
-          />
-        </div>
       </div>
 
       <div className="field" style={{ marginTop: 22 }}>

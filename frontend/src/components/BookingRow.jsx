@@ -9,7 +9,7 @@ const STATUS_STYLE = {
   cancelled: { fg: 'var(--muted)', bg: 'var(--surface-alt)' },
 };
 
-export default function BookingRow({ booking, onAction, busy }) {
+export default function BookingRow({ booking, onAction, busy, canDelete = true }) {
   const { date, time } = formatDateTime(booking.start_time);
   const style = STATUS_STYLE[booking.status] || STATUS_STYLE.pending;
 
@@ -32,6 +32,7 @@ export default function BookingRow({ booking, onAction, busy }) {
         <p className="admin-row__reason">{booking.reason}</p>
         <div className="admin-row__meta">
           <span>{date} · {time}</span>
+          {booking.doctor_name && <span>{booking.doctor_name}</span>}
           <span>{booking.customer_email}</span>
           <span className="admin-row__id">{booking.id.slice(0, 8)}…</span>
         </div>
@@ -68,14 +69,16 @@ export default function BookingRow({ booking, onAction, busy }) {
             <Ban size={15} />
           </button>
         )}
-        <button
-          className="icon-btn icon-btn--danger"
-          title="Delete"
-          disabled={busy}
-          onClick={() => onAction(booking.id, 'delete')}
-        >
-          <Trash2 size={15} />
-        </button>
+        {canDelete && (
+          <button
+            className="icon-btn icon-btn--danger"
+            title="Delete"
+            disabled={busy}
+            onClick={() => onAction(booking.id, 'delete')}
+          >
+            <Trash2 size={15} />
+          </button>
+        )}
       </div>
     </motion.div>
   );

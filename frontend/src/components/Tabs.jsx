@@ -1,8 +1,8 @@
 import { motion } from 'framer-motion';
 
-export default function Tabs({ items, active, onChange }) {
+export default function Tabs({ items, active, onChange, label = 'Navigation' }) {
   return (
-    <div className="tabs" role="tablist" aria-label="Booking navigation">
+    <div className="tabs" role="tablist" aria-label={label}>
       {items.map((item) => (
         <button
           key={item.key}
@@ -14,12 +14,15 @@ export default function Tabs({ items, active, onChange }) {
         >
           {active === item.key && (
             <motion.span
-              layoutId="tabs-pill"
+              layoutId={`tabs-pill-${label}`}
               className="tabs__pill"
               transition={{ type: 'spring', stiffness: 500, damping: 38 }}
             />
           )}
-          <span>{item.label}</span>
+          <span>
+            {item.label}
+            {item.badge ? <b className="tabs__badge">{item.badge}</b> : null}
+          </span>
         </button>
       ))}
     </div>

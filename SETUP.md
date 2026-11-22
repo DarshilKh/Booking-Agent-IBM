@@ -1,34 +1,58 @@
-# Booking System — Setup & Documentation
+# Hospital Management & Patient Assistance System — Setup & Documentation
 
-A full-stack appointment booking system: a FastAPI backend with two AI agents (a customer-facing conversational booker and a staff quick-action assistant), and a React 19 frontend covering the chat-first customer flow and an admin dashboard.
+An AI-assisted hospital front desk: a FastAPI backend with two Groq-powered assistants (one for patients, one for doctors/nurses/admins) and a React 19 frontend with a portal for each role.
 
 ```
 booking-project/
-├── backend/     FastAPI + SQLite API
-├── frontend/    React 19 + Vite UI
+├── backend/     FastAPI + SQLite API, AI assistants, reminders
+├── frontend/    React 19 + Vite UI (public site + patient / doctor / nurse / admin portals)
 └── SETUP.md     ← you are here
 ```
+
+**The central idea:** the AI handles routine administration and *retrieval*; doctors and nurses keep every medical decision. The AI never diagnoses, never prescribes, never changes a dose, and stops completely when a message looks like an emergency or involves pregnancy.
 
 ---
 
 ## 1. What it does
 
-**Customers** (no account needed):
-- Land on a chat by default — the AI assistant greets them, asks what they need, checks whether a time slot is free, gathers name/email/reason, and books it once they confirm a specific time. Real multi-turn conversation, not a form dressed up as a chat.
-- A manual form is available as a second tab for anyone who'd rather just fill in fields.
-- Either way, they get a confirmation ID back immediately, styled as a ticket-stub card.
-- A third tab lets them look up any booking's status later using that ID (pending / confirmed / declined / cancelled).
+### Appointment management
+- Book with a specific **doctor**. Each doctor has working days/hours; the booking form shows their free 30-minute slots, and the chat checks the same rules.
+- **Cancel or reschedule** — from the patient portal, from the chat, or (anonymously) with the booking ID + the email it was made with.
+- **Check availability** — "when is Dr Sharma free on Monday?"
+- No double-booking (enforced per doctor, including under simultaneous requests), no booking in the past, no booking outside working hours.
 
-**Admin** (sign in required — see the roles note below):
-- Dashboard with live counts per status (Total / Pending / Accepted / Rejected / Cancelled)
-- Filter the booking list by status
-- Accept, reject, cancel, or delete any booking — this is the "someone reviews what the AI booked" step
-- Create additional admin accounts (protected by an admin key)
-- A **separate** AI assistant for quick text-based actions ("is 3pm Friday free?") — distinct from the customer chat, since it's a different tool for a different audience (staff managing existing bookings vs. customers making new ones)
+### Automatic reminders
+A background job emails **both the patient and the doctor** (date, time, doctor, reason) about every *confirmed* appointment starting within the next 24 hours — once each. Staff can also click **Send due reminders** to run it immediately. Needs SMTP configured; see §3. On hosts that put the service to sleep when idle (e.g. Render free tier) reminders only go out while it is awake.
 
-**A note on roles:** the backend supports both "admin" and "staff" as account roles, but only "admin" JWTs are actually granted access to the dashboard endpoints (list/accept/reject/delete) — a "staff" login can authenticate but can't do anything useful here. Rather than offer a role picker that leads to a dead end, this frontend's signup only creates admin accounts. A real staff-vs-admin split (e.g. staff can view but not delete) would be a backend permissions change.
+### Doctor ↔ patient interaction
+- Patients message **their own doctors** (those they have an appointment or prescription with) and doctors reply, in the *Messages* tab. It's human-to-human: the AI is not in that thread.
+- The AI assists each side with information retrieval only (below).
 
-**Deliberately out of scope:** both AI assistants recognize medical questions ("what medicine for a headache?") but always decline to answer them — the backend returns an honest "not available" message instead of letting an LLM improvise medical advice. This is a booking tool, not a diagnostic one, and that boundary is intentional.
+### Symptom-based disease identification
+Patients and staff describe symptoms; the assistant matches them against the **predefined disease database** and returns the conditions that list those symptoms (ranked, with which symptoms matched, the suggested specialty, and a care note). It is reference/decision support, never a diagnosis, and says so.
+
+### Medicine & prescription assistance
+- **Doctors** write prescriptions (diagnosis + medicines with dosage, timing, duration, instructions). That text is the only prescription data the system holds.
+- **Patients** ask "what did my doctor prescribe / when do I take it / what was my diagnosis?" The assistant calls a database lookup, and the backend attaches the doctor's **exact wording as a card under the reply** — the model is told not to retype doses, because language models paraphrase.
+- **Doctors/nurses** can ask the staff assistant "which medicines are listed for influenza?" or "what was prescribed to a@b.com?". Those answers are written by the backend from stored data, not by the model.
+
+### Emergency & pregnancy override
+- Every patient message is checked by **plain code (regex), before any AI call**. If it mentions something like chest pain, trouble breathing, unconsciousness, severe bleeding, self-harm… or anything about pregnancy, the AI is **not called at all**. The patient sees an explanation and the emergency number, a case opens in the **Emergency queue**, and doctors/nurses are emailed.
+- The conversation switches to a live thread where **only doctors and nurses** reply. The chat stays locked even if the patient's next message looks harmless.
+- A symptom lookup that strongly matches an emergency condition also forces the override, replacing whatever the model was about to say.
+- It deliberately over-triggers (a false alarm costs a nurse seconds; a miss costs more). A negation directly next to the phrase ("no chest pain", "I'm not pregnant") is ignored.
+
+### Roles
+
+| Role | Can do |
+|---|---|
+| **Visitor** (no account) | Chat to book/cancel/reschedule, manual form, look up a booking by ID. Emergency hand-off works without an account. |
+| **Patient** | Everything above, plus: portal with appointments, prescriptions, messages to their doctors, assistant that knows who they are. Register themselves. |
+| **Doctor** | See/accept/reject **their own** appointments, patient list, write prescriptions, message patients, Emergency queue, staff assistant. |
+| **Nurse** | See and manage all appointments (accept / reject / cancel / reschedule), view patients and their prescriptions (read-only), Emergency queue, staff assistant. |
+| **Admin** | All appointments (and delete), add/remove doctors, create doctor/nurse/admin logins, send reminders, staff assistant. |
+
+The older `staff` role is kept so existing accounts still load, but it has no screens — create a nurse or admin login instead.
 
 ---
 
@@ -36,12 +60,12 @@ booking-project/
 
 | Layer | Tech |
 |---|---|
-| Backend | FastAPI, SQLAlchemy (async), SQLite, JWT auth (`python-jose`), `bcrypt` for password hashing |
-| AI agent | Groq (`openai/gpt-oss-120b` by default) for intent classification + entity extraction |
+| Backend | FastAPI, SQLAlchemy (async), SQLite, JWT auth (`python-jose`), `bcrypt` |
+| AI | Groq (`openai/gpt-oss-120b` by default) — tool-calling for the patient chat, intent classification for the staff assistant |
 | Frontend | React 19, Vite, `framer-motion`, `lucide-react` |
-| Email | Optional SMTP notifications on booking created/accepted/rejected |
+| Email | SMTP: booking created/accepted/rejected/cancelled/rescheduled, reminders, emergency alerts |
 
-No database server to install — SQLite is a single file (`backend/bookings.db`), created automatically on first run.
+No database server to install — SQLite is a single file (`backend/bookings.db`), created automatically. New columns are added to an existing file automatically on startup, so upgrading doesn't lose data.
 
 ---
 
@@ -55,42 +79,39 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-Runs at **http://localhost:8000**. Interactive API docs (Swagger) at **http://localhost:8000/docs**.
+Runs at **http://localhost:8000**. Interactive API docs at **http://localhost:8000/docs**.
 
-`backend/.env` ships pre-filled with working local defaults — SQLite path, open CORS, a default admin key — so it runs immediately with no edits required. The one thing that needs a real value to actually work is the AI assistant (next section); everything else (booking, auth, admin panel) works out of the box.
+On first run it loads the reference **disease/medicine database** and four **sample doctors** (set `SEED_SAMPLE_DATA=false` once you've added your own).
 
-### Getting the AI assistant working (Groq API key)
+### Getting the AI assistants working (Groq API key)
 
 1. Go to **[console.groq.com/keys](https://console.groq.com/keys)**, sign up or log in.
-2. Click **Create API Key**, name it anything, copy the key (starts with `gsk_...`) — you only see it once.
-3. Open `backend/.env` and replace:
-   ```
-   GROQ_API_KEY=gsk_your-groq-key-here
-   ```
-   with your real key.
-4. Restart the backend.
+2. Click **Create API Key**, copy the key (starts with `gsk_...`).
+3. Put it in `backend/.env` as `GROQ_API_KEY=gsk_...` and restart the backend.
 
-Without this step, everything else still works — the chat widget just replies "The AI agent is temporarily unavailable" instead of erroring out.
+Without it, everything else works; the chat replies "having trouble connecting". Never commit `.env` — it is git-ignored.
 
 ### Environment variables (`backend/.env`)
 
-| Variable | Purpose | Required? |
+| Variable | Purpose | Default / required |
 |---|---|---|
-| `BUSINESS_NAME` | Shown in email notifications | No — defaults to "My Clinic" |
-| `ADMIN_KEY` | Password-like secret needed to create the *first* staff/admin account via signup | Yes, keep it secret in production |
-| `DATABASE_URL` | SQLite connection string | No — default works |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Email notifications on booking events | No — booking still works without email, it just won't send confirmations |
-| `JWT_SECRET_KEY` | Signs staff/admin login tokens | Yes — change from the placeholder before deploying anywhere real |
-| `JWT_ALGORITHM` / `JWT_EXPIRE_MINUTES` | Token config | No — defaults are fine |
-| `GROQ_API_KEY` | Powers the AI assistant | Only if you want the AI assistant |
-| `GROQ_MODEL` | Which Groq model the assistant uses | No — defaults to a current model |
-| `CORS_ORIGINS` | Comma-separated list of origins allowed to call this API from a browser | Set to your real frontend domain before deploying; `*` is fine for local dev |
+| `BUSINESS_NAME` | Shown in emails and the assistant's greeting | `My Clinic` |
+| `ADMIN_KEY` | Secret that lets you create the **first** admin account (and still works as an admin header). Keep it secret. | `changeme123` — **change it** |
+| `JWT_SECRET_KEY` | Signs login tokens | placeholder — **change before deploying** |
+| `JWT_ALGORITHM` / `JWT_EXPIRE_MINUTES` | Token config | `HS256` / `1440` |
+| `DATABASE_URL` | SQLAlchemy URL | `sqlite+aiosqlite:///./bookings.db` |
+| `CLINIC_TZ` | Timezone for working hours and "today" | `Asia/Kolkata` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Email (Gmail: use an *App Password*) | placeholders — email silently fails until set |
+| `REMINDER_HOURS_BEFORE` | How far ahead a confirmed appointment is reminded | `24` |
+| `REMINDER_INTERVAL_SECONDS` | How often the reminder job runs | `300` |
+| `SEED_SAMPLE_DATA` | Insert 4 sample doctors whenever there are none (so deleting them all brings them back on restart unless this is `false`) | `true` |
+| `EMERGENCY_NUMBER_TEXT` | Shown when the override fires | `112 (or 108 for an ambulance in India)` |
+| `GROQ_API_KEY` / `GROQ_MODEL` | AI assistants | empty / `openai/gpt-oss-120b` |
+| `CORS_ORIGINS` | Comma-separated browser origins allowed to call the API | `*` (set your real frontend domain in production) |
 
 ---
 
 ## 4. Setup — Frontend
-
-Open a second terminal:
 
 ```bash
 cd frontend
@@ -98,81 +119,126 @@ npm install
 npm run dev
 ```
 
-Runs at **http://localhost:5173**. Its `.env` already points at `http://localhost:8000`, so it talks to the backend above with no extra config.
-
-### Environment variables (`frontend/.env`)
+Runs at **http://localhost:5173**. Variables in `frontend/.env`:
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `VITE_API_URL` | Backend base URL, no trailing slash | `http://localhost:8000` |
-| `VITE_BUSINESS_NAME` | Shown in the header/footer | `Meridian Clinic` |
+| `VITE_API_URL` | Backend base URL, no trailing slash. **Must point at the backend you're running** — a deployed URL here is why local chat fails with CORS errors. | `http://localhost:8000` |
+| `VITE_BUSINESS_NAME` | Header/footer name | `Meridian Clinic` |
+| `VITE_CLINIC_TZ` | Timezone all times are displayed in (match `CLINIC_TZ`) | `Asia/Kolkata` |
+| `VITE_EMERGENCY_NUMBER` | Footer emergency notice | `112 (108 for an ambulance)` |
+
+Vite reads `.env` only at startup — restart `npm run dev` after changing it.
 
 ---
 
 ## 5. Try it end to end
 
-1. Open **http://localhost:5173** — you land in the chat tab by default (needs the Groq key from section 3; without it you'll see a "having trouble connecting" message instead of a real reply).
-2. Say hi, tell it you want an appointment, give it a time — it'll check availability, ask for your name/email/reason if it doesn't have them yet, confirm the slot with you, then book it and show a ticket-stub right in the chat.
-3. Switch to **"Find my booking"**, paste the confirmation ID, see its status.
-4. Click **"Admin sign in"** (top right) → **"Create an admin account instead"** → enter the `ADMIN_KEY` from `backend/.env` (`changeme123` by default) to make your own login. No need to touch Swagger for this.
-5. Sign in → you land on the admin dashboard. Accept the booking the chat just created.
-6. Go back to the customer side and look that booking up again — status is now "Confirmed."
-7. In the admin panel, click the sparkle button bottom-right — that's the *other* assistant, for staff quick-actions like *"is 2pm to 2:30pm tomorrow free?"*.
+1. Open **http://localhost:5173**. As a visitor, chat: *"I'd like to see Dr Sharma tomorrow at 11"* → it checks her availability, asks for your name/email/reason, confirms, books.
+2. Click **Sign in → Set up an admin account**, use the `ADMIN_KEY` from `backend/.env`, then sign in.
+3. **Doctors & staff** tab → for a sample doctor click **Create login** (or add a new doctor with a password). Also create a **nurse** login there.
+4. Sign out. **Sign in → New patient? Create an account.** Book from the **Book** tab (pick a doctor, pick a slot), see it under **Appointments**, try Reschedule and Cancel.
+5. Sign in as the **doctor**: accept the appointment, open **Patients**, write a prescription, then **Message** the patient.
+6. Back as the **patient**: **Prescriptions** shows it, **Messages** shows the doctor's note, and in **Assistant** ask *"what did my doctor prescribe?"* — the exact card appears under the reply.
+7. As a visitor type *"I have chest pain"*: the AI stops, and the case appears under the nurse/doctor's **Emergency queue** with a red badge. Reply from there and watch it appear in the visitor's chat. Resolve it.
+8. As the doctor, click the sparkle button (staff assistant): *"fever, dry cough, body ache and chills — which conditions match?"* then *"medicines for influenza"*.
 
 ---
 
-## 6. API reference
+## 6. How the AI is kept in its lane
 
-All routes live on the backend (default `http://localhost:8000`). Full interactive docs at `/docs`.
+| Risk | Control (in code, not just prompt) |
+|---|---|
+| Emergency / pregnancy answered by AI | `safety.py` regex runs *before* any model call; conversation stays locked; case handed to staff |
+| Model invents medical facts | Symptom/disease/medicine text comes only from database tool results; staff-assistant replies are written by the backend |
+| Model misquotes a dose | Backend attaches the doctor's exact prescription as a card; prompt tells the model not to retype it |
+| Model books something unconfirmed | `book_appointment` is refused unless `check_availability` ran for that exact doctor/time in the same request |
+| Past times, closed hours, double-booking | `scheduling.validate_slot` + a booking lock, used by both REST routes and AI tools |
+| Client rewrites the assistant's rules | Chat accepts only `user`/`assistant` turns, max 40 messages × 2000 chars |
+| Anyone cancelling someone's booking | Needs the owner's login, or booking ID + matching email (wrong email looks like "not found") |
+| Reading someone's prescriptions | Patient tools are scoped to the signed-in patient; anonymous chats get no prescription tools |
 
-| Method | Path | Auth | Purpose |
+### Limits you should know about
+- The **disease/medicine data is generic demo reference material** with no dosages. A clinician must review or replace it before real use (`backend/knowledge.py`).
+- Doctors and nurses can look up any patient's prescriptions by email (continuity of care). Tighten `GET /prescriptions` if you need per-doctor privacy.
+- Patient self-registration has **no email verification** and the public chat has **no rate limiting** — add both before exposing it widely (the chat spends Groq quota).
+- Emergency detection is keyword-based; it will miss unusual phrasing. It is a safety net, not a triage system.
+- Not a medical device. Don't use it to make clinical decisions.
+
+---
+
+## 7. API reference
+
+Interactive docs at `/docs`. "JWT" = `Authorization: Bearer <token>`. Admin routes also accept the legacy `X-Admin-Key` header.
+
+| Method | Path | Who | Purpose |
 |---|---|---|---|
 | GET | `/health` | none | Liveness check |
-| POST | `/auth/signup` | admin key | Create a staff/admin account |
+| POST | `/auth/register` | none | Patient self-registration |
+| POST | `/auth/signup` | admin | Create an admin or nurse login |
 | POST | `/auth/login` | none | Get a JWT |
-| GET | `/auth/me` | JWT | Current user info |
-| POST | `/bookings` | none | Customer creates a booking |
-| GET | `/bookings` | JWT | List all bookings (staff) |
-| GET | `/bookings/{id}` | none | Public status lookup by ID |
-| PATCH | `/bookings/{id}/status` | JWT | Accept / reject / cancel |
-| DELETE | `/bookings/{id}` | JWT | Delete a booking |
-| POST | `/agent/query` | JWT | Staff natural-language agent action |
-| POST | `/public/chat` | none | Customer-facing conversational booking chat |
-
-Every one of these has a matching UI flow — nothing here is Swagger-only.
-
----
-
-## 7. Deployment
-
-**Backend** → any Python host (Render, Railway, Fly.io, etc.).
-- Set `CORS_ORIGINS` to your real frontend domain (not `*`) once you have one.
-- Set a real `JWT_SECRET_KEY` and `ADMIN_KEY`, don't ship the placeholders.
-
-**Frontend** → Vercel.
-- Framework preset auto-detects as Vite, no config needed.
-- Set `VITE_API_URL` to your deployed backend's URL under Project Settings → Environment Variables.
-- Set `VITE_BUSINESS_NAME` if you want to rebrand.
-
----
-
-## 8. Bugs found & fixed along the way
-
-Worth knowing about if you're presenting this or building on it further:
-
-1. **Password hashing crashed on signup.** `passlib` 1.7.4 (the original hashing library) breaks against `bcrypt>=4.1` due to a removed internal attribute it depends on for version detection — a guaranteed crash on any fresh `pip install`. Fixed by calling `bcrypt` directly instead of going through `passlib`.
-2. **Booking times displayed hours off from what was entered.** SQLite doesn't preserve timezone info even on a column declared `DateTime(timezone=True)` — timestamps came back from the DB with no timezone tag, so the API returned them without a `Z`/offset suffix, and browsers silently interpreted those as *local* time instead of UTC (e.g. a 1pm IST booking rendered as ~7:30am). Fixed by tagging naive datetimes as UTC before they're serialized in every booking response.
-3. **`.env` corruption.** `GROQ_MODEL` and `CORS_ORIGINS` had gotten merged onto one line with no newline between them, so `GROQ_MODEL` was literally set to `llama-3.3-70b-versatilelCORS_ORIGINS=*` — meaningless. Fixed the file formatting.
-4. **Deprecated AI model.** The default model (`llama-3.3-70b-versatile`) was deprecated by Groq on June 17, 2026. Swapped the default to `openai/gpt-oss-120b`, their recommended replacement.
-
-None of these require any action from you — they're already fixed in this codebase — but good to know if something like this ever resurfaces after you make your own changes.
+| GET | `/auth/me` | JWT | Current user |
+| GET | `/doctors` | none | List doctors |
+| GET | `/doctors/{id}/availability?date=` | none | Free 30-min slots for a clinic-local date |
+| GET | `/admin/doctors` | admin | Doctors incl. email / login status |
+| POST | `/doctors` | admin | Add a doctor (optionally with a login) |
+| POST | `/doctors/{id}/account` | admin | Give a doctor a login |
+| DELETE | `/doctors/{id}` | admin | Remove (blocked if upcoming appointments) |
+| POST | `/bookings` | none (patient JWT links it) | Book |
+| GET | `/bookings/mine` | patient | My bookings |
+| GET | `/bookings` | admin, nurse, doctor | List (doctor sees only their own) |
+| GET | `/bookings/{id}` | none | Status lookup by ID |
+| PATCH | `/bookings/{id}/status` | admin, nurse, doctor (own) | Accept / reject / cancel |
+| POST | `/bookings/{id}/cancel` | owner JWT, or ID + email | Cancel |
+| POST | `/bookings/{id}/reschedule` | owner JWT, or ID + email | Move to a free slot |
+| DELETE | `/bookings/{id}` | admin | Delete |
+| POST | `/reminders/run` | admin, nurse, doctor | Send due reminders now |
+| POST | `/prescriptions` | doctor | Write a prescription |
+| GET | `/prescriptions?patient_email=` | admin, nurse, doctor | A patient's prescriptions |
+| GET | `/prescriptions/mine` | patient | My prescriptions |
+| GET | `/patients` | admin, nurse, doctor | Patients seen (doctor: own) |
+| GET | `/my/doctors` | patient | Doctors I can message |
+| GET | `/messages/threads` · `/messages/with/{user_id}` | doctor, patient | Conversations |
+| POST | `/messages` | doctor, patient | Send (only between assigned doctor/patient) |
+| GET | `/escalations?status=` | doctor, nurse | Emergency / pregnancy queue |
+| GET·POST | `/escalations/{id}/messages` | doctor, nurse | Read / reply to a case |
+| POST | `/escalations/{id}/resolve` | doctor, nurse | Close a case |
+| GET·POST | `/public/escalations/{id}[/messages]` | case ID | Patient side of a hand-off |
+| POST | `/public/chat` | none (patient JWT personalises it) | Patient assistant |
+| POST | `/agent/query` | admin, nurse, doctor | Staff assistant |
 
 ---
 
-## 9. Troubleshooting
+## 8. Deployment
 
-- **"Couldn't reach the booking service"** in the frontend → backend isn't running, or `VITE_API_URL` doesn't match where it's running.
-- **CORS error in browser console** → backend's `CORS_ORIGINS` doesn't include the origin the frontend is served from. `*` fixes it for local dev.
-- **Signup says "Invalid admin key"** → check `ADMIN_KEY` in `backend/.env` matches exactly what you're typing.
-- **AI assistant says "temporarily unavailable"** → `GROQ_API_KEY` is missing, invalid, or still the placeholder. See section 3.
-- **`source: command not found` on Windows** → use `venv\Scripts\Activate.ps1` in PowerShell instead of `source venv/bin/activate` (that's a Mac/Linux command).
+**Backend** → any Python host (Render, Railway, Fly.io…).
+- Set `CORS_ORIGINS` to your real frontend domain (not `*`), a real `JWT_SECRET_KEY` and `ADMIN_KEY`, `GROQ_API_KEY`, and SMTP settings. After changing env vars on Render, **redeploy** — a running service doesn't pick them up.
+- **Persistence:** SQLite lives on the host's disk. On Render's free tier that disk is wiped whenever the service restarts, which deletes every account, appointment and prescription (the reference data and sample doctors are re-created on boot). For anything beyond a demo, attach a persistent disk or move to Postgres (`DATABASE_URL` + `asyncpg`; the code is dialect-neutral but only SQLite has been tested).
+
+**Frontend** → Vercel (Vite is auto-detected). Set `VITE_API_URL` to the deployed backend URL under Project Settings → Environment Variables, and redeploy.
+
+---
+
+## 9. Bugs found & fixed along the way
+
+1. **Password hashing crashed on signup** — `passlib` 1.7.4 breaks against `bcrypt>=4.1`. Fixed by calling `bcrypt` directly.
+2. **Booking times shifted by hours** — SQLite drops timezone info, so times came back untagged and browsers read them as local. Fixed by tagging as UTC on the way out; incoming times are now converted to UTC too. The UI shows clinic time (`VITE_CLINIC_TZ` / `CLINIC_TZ`).
+3. **`.env` corruption** — two settings were merged onto one line / had a stray character. Fixed.
+4. **Deprecated AI model** — `llama-3.3-70b-versatile` was retired; default is now `openai/gpt-oss-120b`.
+5. **Missing `greenlet`** — SQLAlchemy's async engine needs it; now in `requirements.txt`.
+6. **Past times were bookable** — now rejected in code for every entry point.
+7. **Admin view reset on refresh** — the signed-in area and tab now survive a page refresh.
+8. **Model paraphrased prescriptions** — now shown as an exact backend-attached card (§1).
+
+---
+
+## 10. Troubleshooting
+
+- **"Couldn't reach the booking service" / CORS error locally** → `frontend/.env` `VITE_API_URL` points at a deployed backend, or the backend isn't running. Fix it and restart `npm run dev`.
+- **CORS error on the live site** → the backend's `CORS_ORIGINS` doesn't include your frontend domain, or you changed it but didn't redeploy.
+- **Chat says "having trouble connecting"** → `GROQ_API_KEY` missing/invalid, or `GROQ_MODEL` is a retired model name.
+- **Signup says "Invalid admin key"** → `ADMIN_KEY` in `backend/.env` doesn't match what you typed.
+- **"Not a valid email address"** → reserved domains such as `.test` are rejected; use a real-looking domain like `example.com`.
+- **Everything vanished after a deploy/restart** → the database file was on an ephemeral disk (§8).
+- **No reminder emails** → SMTP isn't configured (check backend logs), the appointment isn't *confirmed* yet, or it isn't within 24 hours.
+- **`source: command not found` on Windows** → use `venv\Scripts\Activate.ps1` in PowerShell.

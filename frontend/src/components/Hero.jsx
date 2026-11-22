@@ -29,8 +29,8 @@ export default function Hero() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.55, delay: 0.1 }}
       >
-        Just tell our assistant what you need — it'll find you a free slot and
-        get you booked in.
+        Just tell our assistant what you need — it'll find a free slot with the
+        right doctor and get you booked in.
       </motion.p>
     </section>
   );

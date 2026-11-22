@@ -49,67 +49,93 @@ function authHeaders(token) {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export const createBooking = (payload) =>
-  request('/bookings', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-
-export const getBooking = (bookingId) =>
-  request(`/bookings/${encodeURIComponent(bookingId.trim())}`, {
-    method: 'GET',
+const get = (path, token) => request(path, { method: 'GET', headers: authHeaders(token) });
+const send = (method, path, body, token) =>
+  request(path, {
+    method,
+    headers: authHeaders(token),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
 
 // ---- Auth ----
-export const login = (email, password) =>
-  request('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ email, password }),
-  });
+export const login = (email, password) => send('POST', '/auth/login', { email, password });
+export const getMe = (token) => get('/auth/me', token);
+export const registerPatient = ({ email, password, name }) =>
+  send('POST', '/auth/register', { email, password, name });
 
-export const getMe = (token) =>
-  request('/auth/me', { method: 'GET', headers: authHeaders(token) });
-
-export const signupStaff = ({ email, password, role, adminKey }) =>
+// Creates an admin/nurse login. Either an admin's token or the admin key works.
+export const signupStaff = ({ email, password, role, name, adminKey, token }) =>
   request('/auth/signup', {
     method: 'POST',
-    headers: { 'X-Admin-Key': adminKey },
-    body: JSON.stringify({ email, password, role }),
+    headers: { ...authHeaders(token), ...(adminKey ? { 'X-Admin-Key': adminKey } : {}) },
+    body: JSON.stringify({ email, password, role, name }),
   });
 
-// ---- Admin bookings ----
+// ---- Doctors & availability ----
+export const listDoctors = () => get('/doctors');
+export const getAvailability = (doctorId, date) =>
+  get(`/doctors/${encodeURIComponent(doctorId)}/availability?date=${encodeURIComponent(date)}`);
+export const adminListDoctors = (token) => get('/admin/doctors', token);
+export const createDoctor = (token, payload) => send('POST', '/doctors', payload, token);
+export const createDoctorAccount = (token, doctorId, payload) =>
+  send('POST', `/doctors/${encodeURIComponent(doctorId)}/account`, payload, token);
+export const deleteDoctor = (token, doctorId) =>
+  send('DELETE', `/doctors/${encodeURIComponent(doctorId)}`, undefined, token);
+
+// ---- Bookings ----
+export const createBooking = (payload, token) => send('POST', '/bookings', payload, token);
+export const getBooking = (bookingId) => get(`/bookings/${encodeURIComponent(bookingId.trim())}`);
+export const myBookings = (token) => get('/bookings/mine', token);
+export const cancelBooking = (bookingId, { token, email } = {}) =>
+  send('POST', `/bookings/${encodeURIComponent(bookingId)}/cancel`, { customer_email: email || null }, token);
+export const rescheduleBooking = (bookingId, { start, end, token, email }) =>
+  send(
+    'POST',
+    `/bookings/${encodeURIComponent(bookingId)}/reschedule`,
+    { start_time: start, end_time: end, customer_email: email || null },
+    token
+  );
+
+// Staff
 export const listBookings = (token, statusFilter) =>
-  request(`/bookings${statusFilter ? `?status=${statusFilter}` : ''}`, {
-    method: 'GET',
-    headers: authHeaders(token),
-  });
-
+  get(`/bookings${statusFilter ? `?status=${statusFilter}` : ''}`, token);
 export const updateBookingStatus = (token, bookingId, status) =>
-  request(`/bookings/${encodeURIComponent(bookingId)}/status`, {
-    method: 'PATCH',
-    headers: authHeaders(token),
-    body: JSON.stringify({ status }),
-  });
-
+  send('PATCH', `/bookings/${encodeURIComponent(bookingId)}/status`, { status }, token);
 export const deleteBooking = (token, bookingId) =>
-  request(`/bookings/${encodeURIComponent(bookingId)}`, {
-    method: 'DELETE',
-    headers: authHeaders(token),
-  });
+  send('DELETE', `/bookings/${encodeURIComponent(bookingId)}`, undefined, token);
+export const runReminders = (token) => send('POST', '/reminders/run', undefined, token);
 
-// ---- Customer chat ----
-export const sendChat = (messages) =>
-  request('/public/chat', {
-    method: 'POST',
-    body: JSON.stringify({ messages }),
-  });
+// ---- Patients, prescriptions, messages ----
+export const listPatients = (token) => get('/patients', token);
+export const myDoctors = (token) => get('/my/doctors', token);
+export const myPrescriptions = (token) => get('/prescriptions/mine', token);
+export const listPrescriptions = (token, patientEmail) =>
+  get(`/prescriptions?patient_email=${encodeURIComponent(patientEmail)}`, token);
+export const createPrescription = (token, payload) => send('POST', '/prescriptions', payload, token);
 
-// ---- AI agent ----
-export const agentQuery = (token, query) =>
-  request('/agent/query', {
-    method: 'POST',
-    headers: authHeaders(token),
-    body: JSON.stringify({ query }),
-  });
+export const messageThreads = (token) => get('/messages/threads', token);
+export const messageThread = (token, otherId) =>
+  get(`/messages/with/${encodeURIComponent(otherId)}`, token);
+export const sendMessage = (token, recipientId, content) =>
+  send('POST', '/messages', { recipient_id: recipientId, content }, token);
+
+// ---- Emergency / pregnancy escalations ----
+export const listEscalations = (token, status = 'open') =>
+  get(`/escalations?status=${status}`, token);
+export const escalationMessages = (token, id) =>
+  get(`/escalations/${encodeURIComponent(id)}/messages`, token);
+export const staffReply = (token, id, content) =>
+  send('POST', `/escalations/${encodeURIComponent(id)}/messages`, { content }, token);
+export const resolveEscalation = (token, id, note) =>
+  send('POST', `/escalations/${encodeURIComponent(id)}/resolve`, { note: note || null }, token);
+
+// Patient side of a hand-off. The case id (from the chat response) is the access token.
+export const getEscalationThread = (id) => get(`/public/escalations/${encodeURIComponent(id)}`);
+export const sendEscalationMessage = (id, content) =>
+  send('POST', `/public/escalations/${encodeURIComponent(id)}/messages`, { content });
+
+// ---- AI assistants ----
+export const sendChat = (messages, token) => send('POST', '/public/chat', { messages }, token);
+export const agentQuery = (token, query) => send('POST', '/agent/query', { query }, token);
 
 export { ApiError };
